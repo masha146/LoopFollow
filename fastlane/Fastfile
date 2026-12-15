@@ -102,6 +102,15 @@ def explain_signing_failure(error, log_dir = nil)
   watch_setup_error! if mentions_watch && scope.match?(app_group_error)
 end
 
+# A cached profile can predate the App Group assignment in Apple Developer.
+# Check the installed profile instead of revoking distribution certificates.
+def notification_service_profile_has_app_group?
+  path = ENV["sigh_#{NOTIFICATION_SERVICE_IDENTIFIER}_appstore_profile-path"]
+  UI.user_error!("Cannot locate the notification service provisioning profile.") if path.to_s.empty? || !File.file?(path)
+  profile = FastlaneCore::ProvisioningProfile.parse(path)
+  Array(profile.dig("Entitlements", "com.apple.security.application-groups")).include?("group.#{APP_IDENTIFIER}")
+end
+
 APPLE_ACCOUNT_ERROR_HINTS = {
   /required agreement|license agreement/i =>
     "❗️ Apple requires an agreement to be accepted. The Account Holder must sign in at https://developer.apple.com/account " \
@@ -321,6 +330,20 @@ platform :ios do
         WATCH_WIDGETS_IDENTIFIER
       ]
     )
+
+    unless notification_service_profile_has_app_group?
+      UI.important("Refreshing only the notification service provisioning profile to include the LoopFollow App Group; keeping the distribution certificate.")
+      match(
+        type: "appstore",
+        force: true,
+        readonly: false,
+        verbose: true,
+        git_basic_authorization: Base64.strict_encode64("#{GITHUB_REPOSITORY_OWNER}:#{GH_PAT}"),
+        app_identifier: [NOTIFICATION_SERVICE_IDENTIFIER]
+      )
+      notification_service_setup_error! unless notification_service_profile_has_app_group?
+    end
+    UI.success("Notification service provisioning profile contains the required LoopFollow App Group.")
   end
 
   desc "Validate Secrets"
